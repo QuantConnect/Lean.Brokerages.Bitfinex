@@ -21,6 +21,7 @@ using QuantConnect.Data.Market;
 using QuantConnect.Interfaces;
 using QuantConnect.Logging;
 using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 using QuantConnect.Packets;
 using QuantConnect.Securities;
 using QuantConnect.Util;
@@ -76,6 +77,12 @@ namespace QuantConnect.Brokerages.Bitfinex
             if (order is StopLimitOrder stopLimitOrder)
             {
                 parameters.Add("price_aux_limit", stopLimitOrder.StopPrice.ToStringInvariant());
+            }
+
+            // Bitfinex keeps an order without a time in force until canceled, so day orders expire at midnight UTC as in LEAN
+            if (order.TimeInForce is DayTimeInForce && order.Type != OrderType.Market)
+            {
+                parameters.Add("tif", order.Time.Date.AddDays(1).ToStringInvariant("yyyy-MM-dd HH:mm:ss"));
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;
