@@ -14,6 +14,12 @@
 */
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using Newtonsoft.Json;
+using RestSharp;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -164,6 +170,42 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [Test]
+        public void DayLimitOrderExpiresAtNextMidnightUtc()
+        {
+            var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
+            var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
+            try
+            {
+                var bitfinexOrder = GetBitfinexOpenOrders().Single(o => order.BrokerId.Contains(o.Id.ToStringInvariant()));
+
+                var expectedExpiry = order.Time.Date.AddDays(1);
+                Assert.AreEqual(expectedExpiry, Time.UnixMillisecondTimeStampToDateTime(bitfinexOrder.MtsTif));
+            }
+            finally
+            {
+                Assert.IsTrue(Brokerage.CancelOrder(order));
+            }
+        }
+
+        /// <summary>
+        /// Gets the open orders as Bitfinex reports them, including the fields LEAN orders don't keep
+        /// </summary>
+        private QuantConnect.Brokerages.Bitfinex.Messages.Order[] GetBitfinexOpenOrders()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(BitfinexBrokerage);
+
+            var endpoint = (string)type.GetMethod("GetEndpoint", flags).Invoke(Brokerage, ["auth/r/orders"]);
+            var request = new RestRequest(endpoint, Method.POST);
+            request.AddJsonBody("{}");
+            type.GetMethod("SignRequest", flags).Invoke(Brokerage, [request, endpoint, new Dictionary<string, object>()]);
+            var response = (IRestResponse)type.GetMethod("ExecuteRestRequest", flags).Invoke(Brokerage, [request]);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, response.Content);
+
+            return JsonConvert.DeserializeObject<QuantConnect.Brokerages.Bitfinex.Messages.Order[]>(response.Content);
         }
 
         [Test]

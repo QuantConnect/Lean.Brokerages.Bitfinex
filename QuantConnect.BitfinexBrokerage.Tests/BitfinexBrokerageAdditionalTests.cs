@@ -17,6 +17,7 @@ using System;
 using System.Linq;
 using System.Net;
 using Moq;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using QuantConnect.Algorithm;
@@ -139,6 +140,19 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             var order = CreateOrder(orderType, new DateTime(2026, 11, 30, 13, 50, 7), TimeInForce.GoodTilCanceled);
 
             Assert.IsNull(PlaceOrder(order)["tif"]);
+        }
+
+        [TestCase("1796083200000", 1796083200000L)]
+        [TestCase("null", 0L)]
+        public void ReadsOrderTimeInForce(string mtsTif, long expected)
+        {
+            var json = "[1,null,2,\"tBTCUSD\",1796044207000,1796044207000,0.01,0.01,\"EXCHANGE LIMIT\",null," + mtsTif +
+                ",null,0,\"ACTIVE\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]";
+
+            var order = JsonConvert.DeserializeObject<QuantConnect.Brokerages.Bitfinex.Messages.Order>(json);
+
+            Assert.AreEqual(expected, order.MtsTif);
+            Assert.AreEqual("ACTIVE", order.Status);
         }
 
         private JObject PlaceOrder(Order order)
