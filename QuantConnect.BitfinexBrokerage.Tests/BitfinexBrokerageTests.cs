@@ -176,10 +176,18 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
 
             var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
 
-            // Bitfinex holds a day order with the end of the UTC day as its time in force
             var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
             Assert.IsNotNull(timeInForce);
             Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
+        }
+
+        [Test]
+        public void PlaceOrderWhenMarketOrderIsDay()
+        {
+            var parameters = new MarketOrderTestParameters(StaticSymbol, new OrderProperties { TimeInForce = TimeInForce.Day });
+
+            PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()));
+            PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()));
         }
 
         [Test]

@@ -79,10 +79,9 @@ namespace QuantConnect.Brokerages.Bitfinex
                 parameters.Add("price_aux_limit", stopLimitOrder.StopPrice.ToStringInvariant());
             }
 
-            // Bitfinex keeps an order without a time in force until canceled, so day orders expire at midnight UTC as in LEAN
-            if (order.TimeInForce is DayTimeInForce && order.Type != OrderType.Market)
+            if (order.TimeInForce is DayTimeInForce)
             {
-                parameters.Add("tif", Expiry.EndOfDay(DateTime.UtcNow).ToStringInvariant(DateFormat.UI));
+                parameters.Add("tif", GetDayOrderExpireTime());
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;
@@ -214,7 +213,7 @@ namespace QuantConnect.Brokerages.Bitfinex
                 var time = Time.UnixMillisecondTimeStampToDateTime(item.MtsCreate);
                 var orderTypeStr = item.Type.Replace("EXCHANGE", "").Trim();
 
-                var properties = new OrderProperties();
+                var properties = new BitfinexOrderProperties();
                 if (item.MtsTif > 0)
                 {
                     properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixMillisecondTimeStampToDateTime(item.MtsTif));
