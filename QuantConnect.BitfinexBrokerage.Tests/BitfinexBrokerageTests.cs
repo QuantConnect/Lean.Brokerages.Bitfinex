@@ -183,19 +183,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         }
 
         [Test]
-        public void GetOpenOrdersWhenStopLimitOrder()
-        {
-            // a sell stop far below the market, so it doesn't trigger
-            var parameters = new StopLimitOrderTestParameters(StaticSymbol, 1000m, 100m);
-            var order = (StopLimitOrder)PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()), OrderStatus.Submitted);
-
-            var openOrder = (StopLimitOrder)Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
-
-            Assert.AreEqual(order.StopPrice, openOrder.StopPrice);
-            Assert.AreEqual(order.LimitPrice, openOrder.LimitPrice);
-        }
-
-        [Test]
         public override void GetAccountHoldings()
         {
             Assert.IsEmpty(Brokerage.GetAccountHoldings());

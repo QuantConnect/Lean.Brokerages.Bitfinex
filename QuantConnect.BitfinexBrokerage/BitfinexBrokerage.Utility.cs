@@ -219,8 +219,7 @@ namespace QuantConnect.Brokerages.Bitfinex
                     return ((StopMarketOrder)order).StopPrice;
 
                 case OrderType.StopLimit:
-                    // Bitfinex triggers a stop limit order at its price and fills it at price_aux_limit
-                    return ((StopLimitOrder)order).StopPrice;
+                    return ((StopLimitOrder)order).LimitPrice;
             }
 
             throw new NotSupportedException($"BitfinexBrokerage.ConvertOrderType: Unsupported order type: {order.Type}");
