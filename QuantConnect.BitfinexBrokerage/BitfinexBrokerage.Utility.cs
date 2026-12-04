@@ -229,10 +229,10 @@ namespace QuantConnect.Brokerages.Bitfinex
         /// Gets the Bitfinex expire time of a day order: the end of the UTC day, or 10 seconds from now when less than that is left.
         /// Bitfinex rejects a time in the past.
         /// </summary>
+        /// <param name="utcNow">The current UTC time</param>
         /// <returns>The value of the 'tif' parameter</returns>
-        private static string GetDayOrderExpireTime()
+        private static string GetDayOrderExpireTime(DateTime utcNow)
         {
-            var utcNow = DateTime.UtcNow;
             var endOfDay = Expiry.EndOfDay(utcNow);
             var expireTime = endOfDay - utcNow < TimeSpan.FromSeconds(10) ? utcNow.AddSeconds(10) : endOfDay;
             return expireTime.ToStringInvariant(DateFormat.UI);

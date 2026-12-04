@@ -61,6 +61,7 @@ namespace QuantConnect.Brokerages.Bitfinex.Converters
                 AmountOrig = array[7].Type == JTokenType.Null ? 0 : Convert.ToDecimal((double)array[7]),
                 Type = array[8].Type == JTokenType.Null ? string.Empty : (string)array[8],
                 MtsTif = array[10].Type == JTokenType.Null ? 0 : (long)array[10],
+                Flags = array[12].Type == JTokenType.Null ? 0 : (int)array[12],
                 Status = array[13].Type == JTokenType.Null ? string.Empty : (string)array[13],
                 Price = array[16].Type == JTokenType.Null ? 0 : Convert.ToDecimal((double)array[16]),
                 PriceAvg = array[17].Type == JTokenType.Null ? 0 : Convert.ToDecimal((double)array[17]),

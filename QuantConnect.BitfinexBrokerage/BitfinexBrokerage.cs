@@ -81,7 +81,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
             if (order.TimeInForce is DayTimeInForce)
             {
-                parameters.Add("tif", GetDayOrderExpireTime());
+                parameters.Add("tif", GetDayOrderExpireTime(DateTime.UtcNow));
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;
@@ -213,7 +213,11 @@ namespace QuantConnect.Brokerages.Bitfinex
                 var time = Time.UnixMillisecondTimeStampToDateTime(item.MtsCreate);
                 var orderTypeStr = item.Type.Replace("EXCHANGE", "").Trim();
 
-                var properties = new BitfinexOrderProperties();
+                var properties = new BitfinexOrderProperties
+                {
+                    Hidden = (item.Flags & OrderFlags.Hidden) != 0,
+                    PostOnly = (item.Flags & OrderFlags.PostOnly) != 0
+                };
                 if (item.MtsTif > 0)
                 {
                     properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixMillisecondTimeStampToDateTime(item.MtsTif));

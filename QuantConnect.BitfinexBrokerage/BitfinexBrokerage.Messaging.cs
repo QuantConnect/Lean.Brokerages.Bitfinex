@@ -416,6 +416,8 @@ namespace QuantConnect.Brokerages.Bitfinex
                     CachedOrderIDs.TryRemove(order.Id, out outOrder);
                 }
 
+                _fills.TryRemove(order.Id, out _);
+
                 if (bitfinexOrder.ClientOrderId > 0)
                 {
                     Order removed;
