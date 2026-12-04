@@ -458,6 +458,8 @@ namespace QuantConnect.Brokerages.Bitfinex
                 var updTime = Time.UnixMillisecondTimeStampToDateTime(update.MtsCreate);
                 var orderFee = new OrderFee(new CashAmount(Math.Abs(update.Fee), GetLeanCurrency(update.FeeCurrency)));
 
+                // Bitfinex can send a trade after the order's cancel
+                var canceled = order.Status == OrderStatus.Canceled;
                 var status = OrderStatus.Filled;
                 if (fillQuantity != order.Quantity)
                 {
@@ -505,6 +507,16 @@ namespace QuantConnect.Brokerages.Bitfinex
                 }
 
                 OnOrderEvent(orderEvent);
+
+                // book the late trade, then close the order again
+                if (canceled && status != OrderStatus.Filled)
+                {
+                    _fills.TryRemove(order.Id, out _);
+                    OnOrderEvent(new OrderEvent(order, DateTime.UtcNow, OrderFee.Zero, "Bitfinex Order Event")
+                    {
+                        Status = OrderStatus.Canceled
+                    });
+                }
             }
             catch (Exception e)
             {
