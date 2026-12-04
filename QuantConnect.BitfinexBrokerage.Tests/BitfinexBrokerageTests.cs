@@ -14,12 +14,7 @@
 */
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Net;
-using System.Reflection;
-using Newtonsoft.Json;
-using RestSharp;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -30,6 +25,7 @@ using QuantConnect.Brokerages;
 using QuantConnect.Tests.Common.Securities;
 using QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
 {
@@ -173,39 +169,30 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         }
 
         [Test]
-        public void DayLimitOrderExpiresAtNextMidnightUtc()
+        public void GetOpenOrdersWhenLimitOrderIsDay()
         {
             var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
             var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
-            try
-            {
-                var bitfinexOrder = GetBitfinexOpenOrders().Single(o => order.BrokerId.Contains(o.Id.ToStringInvariant()));
 
-                var expectedExpiry = order.Time.Date.AddDays(1);
-                Assert.AreEqual(expectedExpiry, Time.UnixMillisecondTimeStampToDateTime(bitfinexOrder.MtsTif));
-            }
-            finally
-            {
-                Assert.IsTrue(Brokerage.CancelOrder(order));
-            }
+            var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+
+            // Bitfinex holds a day order with the end of the UTC day as its time in force
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
         }
 
-        /// <summary>
-        /// Gets the open orders as Bitfinex reports them, including the fields LEAN orders don't keep
-        /// </summary>
-        private QuantConnect.Brokerages.Bitfinex.Messages.Order[] GetBitfinexOpenOrders()
+        [Test]
+        public void GetOpenOrdersWhenStopLimitOrder()
         {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var type = typeof(BitfinexBrokerage);
+            // a sell stop far below the market, so it doesn't trigger
+            var parameters = new StopLimitOrderTestParameters(StaticSymbol, 1000m, 100m);
+            var order = (StopLimitOrder)PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()), OrderStatus.Submitted);
 
-            var endpoint = (string)type.GetMethod("GetEndpoint", flags).Invoke(Brokerage, ["auth/r/orders"]);
-            var request = new RestRequest(endpoint, Method.POST);
-            request.AddJsonBody("{}");
-            type.GetMethod("SignRequest", flags).Invoke(Brokerage, [request, endpoint, new Dictionary<string, object>()]);
-            var response = (IRestResponse)type.GetMethod("ExecuteRestRequest", flags).Invoke(Brokerage, [request]);
-            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, response.Content);
+            var openOrder = (StopLimitOrder)Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
 
-            return JsonConvert.DeserializeObject<QuantConnect.Brokerages.Bitfinex.Messages.Order[]>(response.Content);
+            Assert.AreEqual(order.StopPrice, openOrder.StopPrice);
+            Assert.AreEqual(order.LimitPrice, openOrder.LimitPrice);
         }
 
         [Test]

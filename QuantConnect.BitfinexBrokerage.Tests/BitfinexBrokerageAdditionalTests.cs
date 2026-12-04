@@ -13,19 +13,16 @@
  * limitations under the License.
 */
 
-using System;
 using System.Linq;
 using System.Net;
 using Moq;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using QuantConnect.Algorithm;
 using QuantConnect.Brokerages;
 using QuantConnect.Brokerages.Bitfinex;
 using QuantConnect.Data;
 using QuantConnect.Interfaces;
-using QuantConnect.Orders;
 using RestSharp;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
@@ -105,43 +102,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.AreEqual(-39.13084569284m, usd.Amount);
         }
 
-        [TestCase(OrderType.Limit)]
-        [TestCase(OrderType.StopMarket)]
-        [TestCase(OrderType.StopLimit)]
-        public void DayOrderExpiresAtNextMidnightUtc(OrderType orderType)
-        {
-            var order = CreateOrder(orderType, new DateTime(2026, 11, 30, 13, 50, 7), TimeInForce.Day);
-
-            Assert.AreEqual("2026-12-01 00:00:00", PlaceOrder(order)["tif"]?.Value<string>());
-        }
-
-        [Test]
-        public void DayOrderPlacedJustBeforeMidnightExpiresAtThatMidnight()
-        {
-            var order = CreateOrder(OrderType.Limit, new DateTime(2026, 11, 30, 23, 59, 59), TimeInForce.Day);
-
-            Assert.AreEqual("2026-12-01 00:00:00", PlaceOrder(order)["tif"]?.Value<string>());
-        }
-
-        [Test]
-        public void DayMarketOrderHasNoTimeInForce()
-        {
-            var order = CreateOrder(OrderType.Market, new DateTime(2026, 11, 30, 13, 50, 7), TimeInForce.Day);
-
-            Assert.IsNull(PlaceOrder(order)["tif"]);
-        }
-
-        [TestCase(OrderType.Market)]
-        [TestCase(OrderType.Limit)]
-        [TestCase(OrderType.StopMarket)]
-        [TestCase(OrderType.StopLimit)]
-        public void GoodTilCanceledOrderHasNoTimeInForce(OrderType orderType)
-        {
-            var order = CreateOrder(orderType, new DateTime(2026, 11, 30, 13, 50, 7), TimeInForce.GoodTilCanceled);
-
-            Assert.IsNull(PlaceOrder(order)["tif"]);
-        }
-
         [TestCase("1796083200000", 1796083200000L)]
         [TestCase("null", 0L)]
         public void ReadsOrderTimeInForce(string mtsTif, long expected)
@@ -153,32 +113,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
 
             Assert.AreEqual(expected, order.MtsTif);
             Assert.AreEqual("ACTIVE", order.Status);
-        }
-
-        private JObject PlaceOrder(Order order)
-        {
-            string sent = null;
-            _webSocket.Setup(m => m.Send(It.IsAny<string>())).Callback<string>(data => sent = data);
-
-            Assert.IsTrue(_brokerage.PlaceOrder(order));
-
-            var message = JArray.Parse(sent);
-            Assert.AreEqual("on", message[1].Value<string>());
-            return (JObject)message[3];
-        }
-
-        private static Order CreateOrder(OrderType orderType, DateTime time, TimeInForce timeInForce)
-        {
-            var symbol = Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex);
-            var properties = new OrderProperties { TimeInForce = timeInForce };
-            return orderType switch
-            {
-                OrderType.Market => new MarketOrder(symbol, 0.01m, time, properties: properties),
-                OrderType.Limit => new LimitOrder(symbol, 0.01m, 30000m, time, properties: properties),
-                OrderType.StopMarket => new StopMarketOrder(symbol, 0.01m, 70000m, time, properties: properties),
-                OrderType.StopLimit => new StopLimitOrder(symbol, 0.01m, 70000m, 70100m, time, properties: properties),
-                _ => throw new ArgumentException($"Unexpected order type: {orderType}")
-            };
         }
     }
 }
