@@ -14,6 +14,8 @@
 */
 
 using System;
+using System.Linq;
+using System.Threading;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -24,6 +26,7 @@ using QuantConnect.Brokerages;
 using QuantConnect.Tests.Common.Securities;
 using QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
 {
@@ -164,6 +167,36 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [Test]
+        public void GetOpenOrdersWhenLimitOrderIsDay()
+        {
+            // Keep the order clear of midnight UTC, where its expiry moves to the next day
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+            {
+                Thread.Sleep(endOfDay - utcNow + TimeSpan.FromSeconds(1));
+            }
+
+            var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
+            var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
+
+            var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
+        }
+
+        [Test]
+        public void PlaceOrderWhenMarketOrderIsDay()
+        {
+            var parameters = new MarketOrderTestParameters(StaticSymbol, new OrderProperties { TimeInForce = TimeInForce.Day });
+
+            PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()));
+            PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()));
         }
 
         [Test]

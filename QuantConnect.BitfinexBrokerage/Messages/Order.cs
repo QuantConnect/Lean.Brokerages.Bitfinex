@@ -79,6 +79,11 @@ namespace QuantConnect.Brokerages.Bitfinex.Messages
         public string TypePrev { get; set; }
 
         /// <summary>
+        /// Millisecond timestamp of the time in force, when the order expires; 0 if it has none
+        /// </summary>
+        public long MtsTif { get; set; }
+
+        /// <summary>
         /// Active flags for order
         /// </summary>
         public int Flags { get; set; }

@@ -13,15 +13,23 @@
  * limitations under the License.
 */
 
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Reflection;
 using Moq;
+using Newtonsoft.Json;
 using NUnit.Framework;
 using QuantConnect.Algorithm;
 using QuantConnect.Brokerages;
 using QuantConnect.Brokerages.Bitfinex;
 using QuantConnect.Data;
 using QuantConnect.Interfaces;
+using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
+using QuantConnect.Tests.Common.Securities;
 using RestSharp;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
@@ -99,6 +107,129 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.AreEqual(0.004, btc.Amount);
             // 9236.1 * 0.004
             Assert.AreEqual(-39.13084569284m, usd.Amount);
+        }
+
+        [TestCase("1796083200000", 1796083200000L)]
+        [TestCase("null", 0L)]
+        public void ReadsOrderTimeInForce(string mtsTif, long expected)
+        {
+            var json = "[1,null,2,\"tBTCUSD\",1796044207000,1796044207000,0.01,0.01,\"EXCHANGE LIMIT\",null," + mtsTif +
+                ",null,0,\"ACTIVE\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]";
+
+            var order = JsonConvert.DeserializeObject<QuantConnect.Brokerages.Bitfinex.Messages.Order>(json);
+
+            Assert.AreEqual(expected, order.MtsTif);
+            Assert.AreEqual("ACTIVE", order.Status);
+        }
+
+        [TestCase("2026-12-04 12:00:00", "2026-12-05 00:00:00")]
+        [TestCase("2026-12-04 23:59:50", "2026-12-05 00:00:00")]
+        [TestCase("2026-12-04 23:59:55", "2026-12-05 00:00:05")]
+        public void GetsDayOrderExpireTime(string utcNow, string expected)
+        {
+            var method = typeof(BitfinexBrokerage).GetMethod("GetDayOrderExpireTime", BindingFlags.NonPublic | BindingFlags.Static);
+
+            var expireTime = method.Invoke(null, new object[] { Parse.DateTimeExact(utcNow, DateFormat.UI) });
+
+            Assert.AreEqual(expected, expireTime);
+        }
+
+        [Test]
+        public void GetOpenOrdersReadsTimeInForceAndFlags()
+        {
+            _restClient.Setup(m => m.Execute(It.Is<IRestRequest>(r => r.Resource == "/v2/auth/r/orders")))
+                .Returns(new RestResponse
+                {
+                    Content = "[" +
+                        "[1,null,2,\"tBTCUSD\",1796044207000,1796044207000,0.01,0.01,\"LIMIT\",null,1796428800000,null,4160,\"ACTIVE\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]," +
+                        "[3,null,4,\"tBTCUSD\",1796044207000,1796044207000,0.01,0.01,\"LIMIT\",null,null,null,0,\"ACTIVE\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]" +
+                        "]",
+                    StatusCode = HttpStatusCode.OK
+                });
+
+            var orders = _brokerage.GetOpenOrders();
+
+            Assert.AreEqual(2, orders.Count);
+
+            var day = orders.Single(o => o.BrokerId.Contains("1"));
+            var dayProperties = (BitfinexOrderProperties)day.Properties;
+            Assert.AreEqual(new DateTime(2026, 12, 5), ((GoodTilDateTimeInForce)day.TimeInForce).Expiry);
+            Assert.IsTrue(dayProperties.Hidden);
+            Assert.IsTrue(dayProperties.PostOnly);
+
+            var goodTilCanceled = orders.Single(o => o.BrokerId.Contains("3"));
+            var goodTilCanceledProperties = (BitfinexOrderProperties)goodTilCanceled.Properties;
+            Assert.IsInstanceOf<GoodTilCanceledTimeInForce>(goodTilCanceled.TimeInForce);
+            Assert.IsFalse(goodTilCanceledProperties.Hidden);
+            Assert.IsFalse(goodTilCanceledProperties.PostOnly);
+        }
+
+        [Test]
+        public void ClearsPartialFillWhenOrderIsCanceled()
+        {
+            var order = new LimitOrder(Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex), 0.02m, 30000m, DateTime.UtcNow);
+            typeof(Order).GetProperty(nameof(Order.Id)).SetValue(order, 1);
+            order.BrokerId.Add("5");
+            _brokerage.CachedOrderIDs.TryAdd(order.Id, order);
+
+            var statuses = new List<OrderStatus>();
+            _brokerage.OrdersStatusChanged += (_, orderEvents) => statuses.AddRange(orderEvents.Select(e => e.Status));
+
+            SendMessage("[0,\"tu\",[10,\"tBTCUSD\",1796044207000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
+            SendMessage("[0,\"oc\",[5,null,6,\"tBTCUSD\",1796044207000,1796083200000,0.01,0.02,\"LIMIT\",null,1796083200000,null,0,\"CANCELED\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]]");
+
+            Assert.AreEqual(new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled }, statuses.ToArray());
+            Assert.IsEmpty(_brokerage.CachedOrderIDs);
+
+            var fills = (ConcurrentDictionary<int, decimal>)typeof(BitfinexBrokerage)
+                .GetField("_fills", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(_brokerage);
+            Assert.IsEmpty(fills);
+        }
+
+        [Test]
+        public void ReportsTradeThatArrivesAfterCancel()
+        {
+            var order = new LimitOrder(Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex), 0.03m, 30000m, DateTime.UtcNow);
+            typeof(Order).GetProperty(nameof(Order.Id)).SetValue(order, 1);
+            order.BrokerId.Add("5");
+            _brokerage.CachedOrderIDs.TryAdd(order.Id, order);
+
+            var orderProcessor = new FakeOrderProcessor();
+            orderProcessor.AddOrder(order);
+            _algorithm.Transactions.SetOrderProcessor(orderProcessor);
+
+            var events = new List<OrderEvent>();
+            _brokerage.OrdersStatusChanged += (_, orderEvents) =>
+            {
+                // as LEAN does, a partial fill doesn't reopen a canceled order
+                if (order.Status != OrderStatus.Canceled)
+                {
+                    order.Status = orderEvents.Last().Status;
+                }
+                events.AddRange(orderEvents);
+            };
+
+            SendMessage("[0,\"tu\",[10,\"tBTCUSD\",1796044207000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
+            SendMessage("[0,\"oc\",[5,null,6,\"tBTCUSD\",1796044207000,1796083200000,0.01,0.03,\"LIMIT\",null,1796083200000,null,0,\"CANCELED\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]]");
+            SendMessage("[0,\"tu\",[11,\"tBTCUSD\",1796044208000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
+
+            Assert.AreEqual(
+                new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled, OrderStatus.PartiallyFilled },
+                events.Select(e => e.Status).ToArray());
+            Assert.AreEqual(0.01m, events[2].FillQuantity);
+            Assert.AreEqual(0.06m, events[2].OrderFee.Value.Amount);
+            Assert.AreEqual(OrderStatus.Canceled, order.Status);
+
+            var fills = (ConcurrentDictionary<int, decimal>)typeof(BitfinexBrokerage)
+                .GetField("_fills", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(_brokerage);
+            Assert.IsEmpty(fills);
+        }
+
+        private void SendMessage(string message)
+        {
+            _webSocket.Raise(m => m.Message += null, _webSocket.Object, new WebSocketMessage(_webSocket.Object, new WebSocketClientWrapper.TextMessage { Message = message }));
         }
     }
 }
