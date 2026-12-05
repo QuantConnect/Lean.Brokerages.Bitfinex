@@ -188,7 +188,7 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         }
 
         [Test]
-        public void ClosesOrderAgainWhenTradeArrivesAfterCancel()
+        public void ReportsTradeThatArrivesAfterCancel()
         {
             var order = new LimitOrder(Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex), 0.03m, 30000m, DateTime.UtcNow);
             typeof(Order).GetProperty(nameof(Order.Id)).SetValue(order, 1);
@@ -202,8 +202,11 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             var events = new List<OrderEvent>();
             _brokerage.OrdersStatusChanged += (_, orderEvents) =>
             {
-                // as LEAN does, the order takes the status of each event
-                order.Status = orderEvents.Last().Status;
+                // as LEAN does, a partial fill doesn't reopen a canceled order
+                if (order.Status != OrderStatus.Canceled)
+                {
+                    order.Status = orderEvents.Last().Status;
+                }
                 events.AddRange(orderEvents);
             };
 
@@ -212,7 +215,7 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             SendMessage("[0,\"tu\",[11,\"tBTCUSD\",1796044208000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
 
             Assert.AreEqual(
-                new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled, OrderStatus.PartiallyFilled, OrderStatus.Canceled },
+                new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled, OrderStatus.PartiallyFilled },
                 events.Select(e => e.Status).ToArray());
             Assert.AreEqual(0.01m, events[2].FillQuantity);
             Assert.AreEqual(0.06m, events[2].OrderFee.Value.Amount);

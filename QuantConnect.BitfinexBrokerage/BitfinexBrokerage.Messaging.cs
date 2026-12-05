@@ -508,14 +508,10 @@ namespace QuantConnect.Brokerages.Bitfinex
 
                 OnOrderEvent(orderEvent);
 
-                // book the late trade, then close the order again
-                if (canceled && status != OrderStatus.Filled)
+                // LEAN books the late trade and keeps the order canceled
+                if (canceled)
                 {
                     _fills.TryRemove(order.Id, out _);
-                    OnOrderEvent(new OrderEvent(order, DateTime.UtcNow, OrderFee.Zero, "Bitfinex Order Event")
-                    {
-                        Status = OrderStatus.Canceled
-                    });
                 }
             }
             catch (Exception e)
