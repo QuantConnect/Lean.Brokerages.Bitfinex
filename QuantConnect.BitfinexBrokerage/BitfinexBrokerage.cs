@@ -120,14 +120,17 @@ namespace QuantConnect.Brokerages.Bitfinex
                 throw new NotSupportedException("BitfinexBrokerage.UpdateOrder: Multiple orders update not supported. Please cancel and re-create.");
             }
 
+            // a triggered stop limit order is a limit order on Bitfinex, priced at the limit
+            var stopLimitOrder = order as StopLimitOrder;
+            var triggered = stopLimitOrder != null && _triggeredStopLimitOrders.ContainsKey(order.Id);
             var parameters = new JsonObject
             {
                 { "id", Parse.Long(order.BrokerId.First()) },
                 { "amount", order.Quantity.ToStringInvariant() },
-                { "price", GetOrderPrice(order).ToStringInvariant() }
+                { "price", (triggered ? stopLimitOrder.LimitPrice : GetOrderPrice(order)).ToStringInvariant() }
             };
 
-            if (order is StopLimitOrder stopLimitOrder)
+            if (stopLimitOrder != null && !triggered)
             {
                 parameters.Add("price_aux_limit", stopLimitOrder.LimitPrice.ToStringInvariant());
             }

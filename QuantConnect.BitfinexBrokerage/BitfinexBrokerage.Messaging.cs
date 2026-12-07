@@ -48,6 +48,8 @@ namespace QuantConnect.Brokerages.Bitfinex
         private IAlgorithm _algorithm;
         private readonly RateGate _restRateLimiter = new RateGate(10, TimeSpan.FromMinutes(1));
         private readonly ConcurrentDictionary<int, decimal> _fills = new ConcurrentDictionary<int, decimal>();
+        // LEAN ids of the stop limit orders Bitfinex has triggered, which it then holds as limit orders
+        private readonly ConcurrentDictionary<int, bool> _triggeredStopLimitOrders = new();
         private IDataAggregator _aggregator;
 
         // map Bitfinex ClientOrderId -> LEAN order (only used for orders submitted in PlaceOrder, not for existing orders)
@@ -256,6 +258,11 @@ namespace QuantConnect.Brokerages.Bitfinex
                                 OnOrderClose(token[2].ToObject<Messages.Order>());
                                 return;
 
+                            // order update
+                            case "ou":
+                                OnStopLimitOrderTriggered(token[2].ToObject<Messages.Order>());
+                                return;
+
                             // trade execution update
                             case "tu":
                                 EmitFillOrder(token[2].ToObject<TradeExecutionUpdate>());
@@ -392,6 +399,16 @@ namespace QuantConnect.Brokerages.Bitfinex
             }
         }
 
+        private void OnStopLimitOrderTriggered(Messages.Order bitfinexOrder)
+        {
+            // Bitfinex turns a stop limit order into a limit order, with the same id, when its stop triggers
+            var order = CachedOrderIDs.Values.FirstOrDefault(o => o.BrokerId.Contains(bitfinexOrder.Id.ToStringInvariant()));
+            if (order is StopLimitOrder && !bitfinexOrder.Type.Contains("STOP") && _triggeredStopLimitOrders.TryAdd(order.Id, true))
+            {
+                OnOrderUpdated(new OrderUpdateEvent { OrderId = order.Id, StopTriggered = true });
+            }
+        }
+
         private void OnOrderClose(Messages.Order bitfinexOrder)
         {
             if (bitfinexOrder.Status.StartsWith("CANCELED"))
@@ -415,6 +432,7 @@ namespace QuantConnect.Brokerages.Bitfinex
                     Order outOrder;
                     CachedOrderIDs.TryRemove(order.Id, out outOrder);
                 }
+                _triggeredStopLimitOrders.TryRemove(order.Id, out _);
 
                 if (bitfinexOrder.ClientOrderId > 0)
                 {
@@ -494,6 +512,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
                     decimal ignored;
                     _fills.TryRemove(order.Id, out ignored);
+                    _triggeredStopLimitOrders.TryRemove(order.Id, out _);
 
                     var clientOrderId = _orderMap.FirstOrDefault(x => x.Value.BrokerId.Contains(brokerId)).Key;
                     if (clientOrderId > 0)

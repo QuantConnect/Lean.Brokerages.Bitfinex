@@ -154,6 +154,44 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.AreEqual(48500m, order.LimitPrice);
         }
 
+        [Test]
+        public void UpdateOrderSendsTriggeredStopLimitOrderLimitAsPrice()
+        {
+            var sentMessages = CaptureSentMessages();
+            var orderUpdates = new List<OrderUpdateEvent>();
+            _brokerage.OrderUpdated += (_, e) => orderUpdates.Add(e);
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            _brokerage.PlaceOrder(order);
+            var clientOrderId = sentMessages.Single()[3]["cid"].Value<long>();
+
+            // Bitfinex accepts the order, then its stop triggers and it becomes a limit order at the limit price
+            RaiseMessage($@"[0,""n"",[1591796461000,""on-req"",null,null,{BitfinexOrder(clientOrderId, "EXCHANGE STOP LIMIT", "null", 49000m)},null,""SUCCESS"",""Submitting""]]");
+            RaiseMessage($@"[0,""ou"",{BitfinexOrder(clientOrderId, "EXCHANGE LIMIT", @"""EXCHANGE STOP LIMIT""", 48500m)}]");
+
+            Assert.AreEqual(1, orderUpdates.Count);
+            Assert.AreEqual(order.Id, orderUpdates[0].OrderId);
+            Assert.IsTrue(orderUpdates[0].StopTriggered);
+
+            order.ApplyUpdateOrderRequest(new UpdateOrderRequest(DateTime.UtcNow, order.Id, new UpdateOrderFields { LimitPrice = 48000m }));
+            _brokerage.UpdateOrder(order);
+
+            var parameters = sentMessages.Last()[3];
+            Assert.AreEqual("ou", sentMessages.Last()[1].Value<string>());
+            Assert.AreEqual("48000", parameters["price"].Value<string>());
+            Assert.IsNull(parameters["price_aux_limit"]);
+        }
+
+        private static string BitfinexOrder(long clientOrderId, string type, string typePrevJson, decimal price)
+        {
+            return $@"[123,null,{clientOrderId},""tBTCUSD"",1591796461000,1591796461000,-0.01,-0.01,""{type}"",{typePrevJson},null,null,0,""ACTIVE"",null,null,{price.ToStringInvariant()},0,0,48500,null,null,null,0,0,null,null,null,0,0,null,null]";
+        }
+
+        private void RaiseMessage(string message)
+        {
+            _webSocket.Raise(m => m.Message += null, _webSocket.Object,
+                new WebSocketMessage(_webSocket.Object, new WebSocketClientWrapper.TextMessage { Message = message }));
+        }
+
         private List<JArray> CaptureSentMessages()
         {
             var sentMessages = new List<JArray>();

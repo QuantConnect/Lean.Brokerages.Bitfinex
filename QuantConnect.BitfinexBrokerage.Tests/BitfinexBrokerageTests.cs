@@ -184,7 +184,9 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             {
                 var askPrice = GetAskPrice(order.Symbol);
                 var isBuy = order.Direction == OrderDirection.Buy;
-                if (isBuy ? stopLimitOrder.StopPrice <= askPrice : stopLimitOrder.StopPrice >= askPrice)
+                if (isBuy
+                    ? stopLimitOrder.StopPrice <= askPrice && stopLimitOrder.LimitPrice >= askPrice
+                    : stopLimitOrder.StopPrice >= askPrice && stopLimitOrder.LimitPrice <= askPrice)
                 {
                     return false;
                 }
@@ -240,6 +242,50 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
                 {
                     Assert.GreaterOrEqual(fillPrice, limitPrice);
                 }
+            }
+        }
+
+        [Test]
+        public void UpdateTriggeredStopLimitOrderMovesItsLimit()
+        {
+            // a buy stop below the market triggers, and a limit far below the market keeps the order open after that
+            var askPrice = GetAskPrice(Symbol);
+            var order = new StopLimitOrder(Symbol, GetDefaultQuantity(), Math.Round(askPrice * 0.9m), Math.Round(askPrice * 0.5m), DateTime.UtcNow);
+
+            using var stopTriggeredEvent = new ManualResetEvent(false);
+            using var filledEvent = new ManualResetEvent(false);
+            EventHandler<OrderUpdateEvent> onOrderUpdated = (_, e) =>
+            {
+                if (e.OrderId == order.Id && e.StopTriggered)
+                {
+                    stopTriggeredEvent.Set();
+                }
+            };
+            EventHandler<List<OrderEvent>> onOrdersStatusChanged = (_, orderEvents) =>
+            {
+                if (orderEvents.Any(e => e.OrderId == order.Id && e.Status == OrderStatus.Filled))
+                {
+                    filledEvent.Set();
+                }
+            };
+            Brokerage.OrderUpdated += onOrderUpdated;
+            Brokerage.OrdersStatusChanged += onOrdersStatusChanged;
+
+            try
+            {
+                PlaceOrderWaitForStatus(order, OrderStatus.Submitted);
+                // Bitfinex triggers stops on the pair's trades, which the test pair has about once a minute
+                Assert.IsTrue(stopTriggeredEvent.WaitOne(TimeSpan.FromSeconds(180)), "The stop wasn't triggered");
+
+                // the order is now a limit order on Bitfinex: a limit across the spread fills it
+                order.ApplyUpdateOrderRequest(new UpdateOrderRequest(DateTime.UtcNow, order.Id, new UpdateOrderFields { LimitPrice = Math.Round(askPrice * 1.1m) }));
+                Assert.IsTrue(Brokerage.UpdateOrder(order));
+                Assert.IsTrue(filledEvent.WaitOne(TimeSpan.FromSeconds(30)), "The order wasn't filled");
+            }
+            finally
+            {
+                Brokerage.OrderUpdated -= onOrderUpdated;
+                Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
             }
         }
 
