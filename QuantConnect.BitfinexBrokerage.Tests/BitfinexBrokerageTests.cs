@@ -171,6 +171,13 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         [Test]
         public void GetOpenOrdersWhenLimitOrderIsDay()
         {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+            {
+                Assert.Ignore("Too close to midnight UTC: the day order would expire during the test");
+            }
+
             var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
             var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
 
@@ -178,7 +185,7 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
 
             var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
             Assert.IsNotNull(timeInForce);
-            Assert.AreEqual(Expiry.EndOfDay(DateTime.UtcNow), timeInForce.Expiry);
+            Assert.AreEqual(endOfDay, timeInForce.Expiry);
         }
 
         [Test]
