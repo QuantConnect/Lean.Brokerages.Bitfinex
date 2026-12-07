@@ -48,6 +48,8 @@ namespace QuantConnect.Brokerages.Bitfinex
         private IAlgorithm _algorithm;
         private readonly RateGate _restRateLimiter = new RateGate(10, TimeSpan.FromMinutes(1));
         private readonly ConcurrentDictionary<int, decimal> _fills = new ConcurrentDictionary<int, decimal>();
+        // Bitfinex ids of the open orders it holds as limit orders, which a stop limit order becomes when its stop triggers
+        private readonly ConcurrentDictionary<string, bool> _triggeredStopLimitOrders = new();
         private IDataAggregator _aggregator;
 
         // map Bitfinex ClientOrderId -> LEAN order (only used for orders submitted in PlaceOrder, not for existing orders)
@@ -256,6 +258,19 @@ namespace QuantConnect.Brokerages.Bitfinex
                                 OnOrderClose(token[2].ToObject<Messages.Order>());
                                 return;
 
+                            // order update
+                            case "ou":
+                                OnStopLimitOrderTriggered(token[2].ToObject<Messages.Order>());
+                                return;
+
+                            // open orders snapshot, sent on authentication
+                            case "os":
+                                foreach (var bitfinexOrder in token[2].ToObject<Messages.Order[]>())
+                                {
+                                    OnStopLimitOrderTriggered(bitfinexOrder);
+                                }
+                                return;
+
                             // trade execution update
                             case "tu":
                                 EmitFillOrder(token[2].ToObject<TradeExecutionUpdate>());
@@ -392,8 +407,35 @@ namespace QuantConnect.Brokerages.Bitfinex
             }
         }
 
+        private void OnStopLimitOrderTriggered(Messages.Order bitfinexOrder)
+        {
+            // Bitfinex turns a stop limit order into a limit order, with the same id, when its stop triggers.
+            // A data only instance has no orders to update
+            if (_algorithm == null || bitfinexOrder.Type.Contains("STOP"))
+            {
+                return;
+            }
+
+            // kept by Bitfinex id, so an order LEAN hasn't registered yet, as at startup, is updated at its limit too
+            var brokerId = bitfinexOrder.Id.ToStringInvariant();
+            if (!_triggeredStopLimitOrders.TryAdd(brokerId, true))
+            {
+                return;
+            }
+
+            // the algorithm's order keeps its LEAN id, which GetOpenOrders' cache refresh doesn't
+            var order = _algorithm.Transactions.GetOrdersByBrokerageId(brokerId)?.SingleOrDefault()
+                ?? CachedOrderIDs.Values.FirstOrDefault(o => o.BrokerId.Contains(brokerId));
+            if (order is StopLimitOrder)
+            {
+                OnOrderUpdated(new OrderUpdateEvent { OrderId = order.Id, StopTriggered = true });
+            }
+        }
+
         private void OnOrderClose(Messages.Order bitfinexOrder)
         {
+            _triggeredStopLimitOrders.TryRemove(bitfinexOrder.Id.ToStringInvariant(), out _);
+
             if (bitfinexOrder.Status.StartsWith("CANCELED"))
             {
                 var brokerId = bitfinexOrder.Id.ToStringInvariant();
@@ -494,6 +536,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
                     decimal ignored;
                     _fills.TryRemove(order.Id, out ignored);
+                    _triggeredStopLimitOrders.TryRemove(brokerId, out _);
 
                     var clientOrderId = _orderMap.FirstOrDefault(x => x.Value.BrokerId.Contains(brokerId)).Key;
                     if (clientOrderId > 0)
