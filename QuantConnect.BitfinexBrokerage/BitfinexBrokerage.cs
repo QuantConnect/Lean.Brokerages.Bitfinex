@@ -75,7 +75,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
             if (order is StopLimitOrder stopLimitOrder)
             {
-                parameters.Add("price_aux_limit", stopLimitOrder.StopPrice.ToStringInvariant());
+                parameters.Add("price_aux_limit", stopLimitOrder.LimitPrice.ToStringInvariant());
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;
@@ -126,6 +126,11 @@ namespace QuantConnect.Brokerages.Bitfinex
                 { "amount", order.Quantity.ToStringInvariant() },
                 { "price", GetOrderPrice(order).ToStringInvariant() }
             };
+
+            if (order is StopLimitOrder stopLimitOrder)
+            {
+                parameters.Add("price_aux_limit", stopLimitOrder.LimitPrice.ToStringInvariant());
+            }
 
             var obj = new JsonArray { 0, "ou", null, parameters };
             var json = JsonConvert.SerializeObject(obj);

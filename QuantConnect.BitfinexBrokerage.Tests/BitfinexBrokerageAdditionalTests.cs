@@ -13,15 +13,19 @@
  * limitations under the License.
 */
 
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using Moq;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using QuantConnect.Algorithm;
 using QuantConnect.Brokerages;
 using QuantConnect.Brokerages.Bitfinex;
 using QuantConnect.Data;
 using QuantConnect.Interfaces;
+using QuantConnect.Orders;
 using RestSharp;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
@@ -33,6 +37,7 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         private readonly Mock<IWebSocket> _webSocket = new Mock<IWebSocket>();
         private readonly Mock<IRestClient> _restClient = new Mock<IRestClient>();
         private readonly IAlgorithm _algorithm = new QCAlgorithm();
+        private static readonly Symbol BtcUsd = Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex);
 
         [SetUp]
         public void Setup()
@@ -99,6 +104,61 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.AreEqual(0.004, btc.Amount);
             // 9236.1 * 0.004
             Assert.AreEqual(-39.13084569284m, usd.Amount);
+        }
+
+        [Test]
+        public void PlaceOrderSendsStopLimitOrderStopAsPriceAndLimitAsPriceAuxLimit()
+        {
+            var sentMessages = CaptureSentMessages();
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+
+            _brokerage.PlaceOrder(order);
+
+            var parameters = sentMessages.Single()[3];
+            Assert.AreEqual("on", sentMessages.Single()[1].Value<string>());
+            Assert.AreEqual("STOP LIMIT", parameters["type"].Value<string>());
+            Assert.AreEqual("49000", parameters["price"].Value<string>());
+            Assert.AreEqual("48500", parameters["price_aux_limit"].Value<string>());
+        }
+
+        [Test]
+        public void UpdateOrderSendsStopLimitOrderStopAsPriceAndLimitAsPriceAuxLimit()
+        {
+            var sentMessages = CaptureSentMessages();
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            order.BrokerId.Add("123");
+            order.ApplyUpdateOrderRequest(new UpdateOrderRequest(DateTime.UtcNow, order.Id, new UpdateOrderFields { StopPrice = 150m, LimitPrice = 1500m }));
+
+            _brokerage.UpdateOrder(order);
+
+            var parameters = sentMessages.Single()[3];
+            Assert.AreEqual("ou", sentMessages.Single()[1].Value<string>());
+            Assert.AreEqual(123, parameters["id"].Value<long>());
+            Assert.AreEqual("150", parameters["price"].Value<string>());
+            Assert.AreEqual("1500", parameters["price_aux_limit"].Value<string>());
+        }
+
+        [Test]
+        public void GetOpenOrdersReadsStopLimitOrderPriceAsStopAndPriceAuxLimitAsLimit()
+        {
+            _restClient.Setup(m => m.Execute(It.Is<IRestRequest>(r => r.Resource == "/v2/auth/r/orders")))
+                .Returns(new RestResponse
+                {
+                    Content = @"[[123,null,1,""tBTCUSD"",1591796461000,1591796461000,-0.01,-0.01,""STOP LIMIT"",null,null,null,0,""ACTIVE"",null,null,49000,0,0,48500,null,null,null,0,0,null,null,null,0,0,null,null]]",
+                    StatusCode = HttpStatusCode.OK
+                });
+
+            var order = (StopLimitOrder)_brokerage.GetOpenOrders().Single();
+
+            Assert.AreEqual(49000m, order.StopPrice);
+            Assert.AreEqual(48500m, order.LimitPrice);
+        }
+
+        private List<JArray> CaptureSentMessages()
+        {
+            var sentMessages = new List<JArray>();
+            _webSocket.Setup(m => m.Send(It.IsAny<string>())).Callback<string>(message => sentMessages.Add(JArray.Parse(message)));
+            return sentMessages;
         }
     }
 }

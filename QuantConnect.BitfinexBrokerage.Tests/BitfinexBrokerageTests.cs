@@ -14,6 +14,10 @@
 */
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -164,6 +168,86 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [TestCase(OrderDirection.Buy)]
+        [TestCase(OrderDirection.Sell)]
+        public void StopLimitOrderTriggersAtStopPriceAndFillsWithinLimitPrice(OrderDirection direction)
+        {
+            // the market has already crossed the stop, so the order triggers, and the limit is across the spread, so it then fills
+            var askPrice = GetAskPrice(Symbol);
+            var isBuy = direction == OrderDirection.Buy;
+            var stopPrice = Math.Round(askPrice * (isBuy ? 0.9m : 1.1m));
+            var limitPrice = Math.Round(askPrice * (isBuy ? 1.1m : 0.9m));
+            var quantity = isBuy ? GetDefaultQuantity() : -GetDefaultQuantity();
+            var order = new StopLimitOrder(Symbol, quantity, stopPrice, limitPrice, DateTime.UtcNow);
+
+            var fillPrices = new ConcurrentQueue<decimal>();
+            EventHandler<List<OrderEvent>> onOrdersStatusChanged = (_, orderEvents) =>
+            {
+                foreach (var orderEvent in orderEvents.Where(e => e.OrderId == order.Id && e.FillQuantity != 0))
+                {
+                    fillPrices.Enqueue(orderEvent.FillPrice);
+                }
+            };
+            Brokerage.OrdersStatusChanged += onOrdersStatusChanged;
+
+            try
+            {
+                // Bitfinex triggers stops on the pair's trades, which the test pair has about once a minute
+                PlaceOrderWaitForStatus(order, OrderStatus.Filled, secondsTimeout: 180);
+            }
+            finally
+            {
+                Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
+            }
+
+            Assert.IsNotEmpty(fillPrices);
+            foreach (var fillPrice in fillPrices)
+            {
+                if (isBuy)
+                {
+                    Assert.LessOrEqual(fillPrice, limitPrice);
+                }
+                else
+                {
+                    Assert.GreaterOrEqual(fillPrice, limitPrice);
+                }
+            }
+        }
+
+        [Test]
+        public void GetOpenOrdersWhenStopLimitOrderIsUpdated()
+        {
+            // a sell stop far below the market, so it doesn't trigger before or after the update
+            var parameters = new StopLimitOrderTestParameters(StaticSymbol, 1000m, 100m);
+            var order = (StopLimitOrder)PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()), OrderStatus.Submitted);
+
+            using var updateSubmittedEvent = new ManualResetEvent(false);
+            EventHandler<List<OrderEvent>> onOrdersStatusChanged = (_, orderEvents) =>
+            {
+                if (orderEvents.Any(e => e.OrderId == order.Id && e.Status == OrderStatus.UpdateSubmitted))
+                {
+                    updateSubmittedEvent.Set();
+                }
+            };
+            Brokerage.OrdersStatusChanged += onOrdersStatusChanged;
+
+            try
+            {
+                order.ApplyUpdateOrderRequest(new UpdateOrderRequest(DateTime.UtcNow, order.Id, new UpdateOrderFields { StopPrice = 150m, LimitPrice = 1500m }));
+                Assert.IsTrue(Brokerage.UpdateOrder(order));
+                Assert.IsTrue(updateSubmittedEvent.WaitOne(TimeSpan.FromSeconds(10)), "The order wasn't updated");
+            }
+            finally
+            {
+                Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
+            }
+
+            var openOrder = (StopLimitOrder)Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+
+            Assert.AreEqual(150m, openOrder.StopPrice);
+            Assert.AreEqual(1500m, openOrder.LimitPrice);
         }
 
         [Test]
