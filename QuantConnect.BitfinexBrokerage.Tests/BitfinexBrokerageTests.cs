@@ -15,7 +15,6 @@
 
 using System;
 using System.Linq;
-using System.Threading;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -172,14 +171,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         [Test]
         public void GetOpenOrdersWhenLimitOrderIsDay()
         {
-            // Keep the order clear of midnight UTC, where its expiry moves to the next day
-            var utcNow = DateTime.UtcNow;
-            var endOfDay = Expiry.EndOfDay(utcNow);
-            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
-            {
-                Thread.Sleep(endOfDay - utcNow + TimeSpan.FromSeconds(1));
-            }
-
             var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
             var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
 

@@ -81,7 +81,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
             if (order.TimeInForce is DayTimeInForce)
             {
-                parameters.Add("tif", GetDayOrderExpireTime(DateTime.UtcNow));
+                parameters.Add("tif", GetDayOrderExpireTime());
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;

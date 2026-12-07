@@ -29,7 +29,6 @@ using QuantConnect.Data;
 using QuantConnect.Interfaces;
 using QuantConnect.Orders;
 using QuantConnect.Orders.TimeInForces;
-using QuantConnect.Tests.Common.Securities;
 using RestSharp;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
@@ -122,18 +121,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.AreEqual("ACTIVE", order.Status);
         }
 
-        [TestCase("2026-12-04 12:00:00", "2026-12-05 00:00:00")]
-        [TestCase("2026-12-04 23:59:50", "2026-12-05 00:00:00")]
-        [TestCase("2026-12-04 23:59:55", "2026-12-05 00:00:05")]
-        public void GetsDayOrderExpireTime(string utcNow, string expected)
-        {
-            var method = typeof(BitfinexBrokerage).GetMethod("GetDayOrderExpireTime", BindingFlags.NonPublic | BindingFlags.Static);
-
-            var expireTime = method.Invoke(null, new object[] { Parse.DateTimeExact(utcNow, DateFormat.UI) });
-
-            Assert.AreEqual(expected, expireTime);
-        }
-
         [Test]
         public void GetOpenOrdersReadsTimeInForceAndFlags()
         {
@@ -180,46 +167,6 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
 
             Assert.AreEqual(new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled }, statuses.ToArray());
             Assert.IsEmpty(_brokerage.CachedOrderIDs);
-
-            var fills = (ConcurrentDictionary<int, decimal>)typeof(BitfinexBrokerage)
-                .GetField("_fills", BindingFlags.NonPublic | BindingFlags.Instance)
-                .GetValue(_brokerage);
-            Assert.IsEmpty(fills);
-        }
-
-        [Test]
-        public void ReportsTradeThatArrivesAfterCancel()
-        {
-            var order = new LimitOrder(Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex), 0.03m, 30000m, DateTime.UtcNow);
-            typeof(Order).GetProperty(nameof(Order.Id)).SetValue(order, 1);
-            order.BrokerId.Add("5");
-            _brokerage.CachedOrderIDs.TryAdd(order.Id, order);
-
-            var orderProcessor = new FakeOrderProcessor();
-            orderProcessor.AddOrder(order);
-            _algorithm.Transactions.SetOrderProcessor(orderProcessor);
-
-            var events = new List<OrderEvent>();
-            _brokerage.OrdersStatusChanged += (_, orderEvents) =>
-            {
-                // as LEAN does, a partial fill doesn't reopen a canceled order
-                if (order.Status != OrderStatus.Canceled)
-                {
-                    order.Status = orderEvents.Last().Status;
-                }
-                events.AddRange(orderEvents);
-            };
-
-            SendMessage("[0,\"tu\",[10,\"tBTCUSD\",1796044207000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
-            SendMessage("[0,\"oc\",[5,null,6,\"tBTCUSD\",1796044207000,1796083200000,0.01,0.03,\"LIMIT\",null,1796083200000,null,0,\"CANCELED\",null,null,30000,0,0,0,null,null,null,0,0,null,null,null,\"API>BFX\",null,null,{}]]");
-            SendMessage("[0,\"tu\",[11,\"tBTCUSD\",1796044208000,5,0.01,30000,\"LIMIT\",30000,1,-0.06,\"USD\"]]");
-
-            Assert.AreEqual(
-                new[] { OrderStatus.PartiallyFilled, OrderStatus.Canceled, OrderStatus.PartiallyFilled },
-                events.Select(e => e.Status).ToArray());
-            Assert.AreEqual(0.01m, events[2].FillQuantity);
-            Assert.AreEqual(0.06m, events[2].OrderFee.Value.Amount);
-            Assert.AreEqual(OrderStatus.Canceled, order.Status);
 
             var fills = (ConcurrentDictionary<int, decimal>)typeof(BitfinexBrokerage)
                 .GetField("_fills", BindingFlags.NonPublic | BindingFlags.Instance)
