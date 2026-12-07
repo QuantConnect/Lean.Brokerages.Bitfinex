@@ -170,6 +170,33 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             base.LongFromShort(parameters);
         }
 
+        protected override void ModifyOrderUntilFilled(Order order, OrderTestParameters parameters, double secondsTimeout = 90)
+        {
+            if (order is not StopLimitOrder stopLimitOrder)
+            {
+                base.ModifyOrderUntilFilled(order, parameters, secondsTimeout);
+                return;
+            }
+
+            // Lean's helper moves the limit to the ask, where a sell rests unfilled on the test pair:
+            // move the stop past the market so it triggers, and the limit across the spread so it then fills
+            ModifyOrdersUntilFilled([order], () =>
+            {
+                var askPrice = GetAskPrice(order.Symbol);
+                var isBuy = order.Direction == OrderDirection.Buy;
+                if (isBuy ? stopLimitOrder.StopPrice <= askPrice : stopLimitOrder.StopPrice >= askPrice)
+                {
+                    return false;
+                }
+                order.ApplyUpdateOrderRequest(new UpdateOrderRequest(DateTime.UtcNow, order.Id, new UpdateOrderFields
+                {
+                    StopPrice = Math.Round(askPrice * (isBuy ? 0.9m : 1.1m)),
+                    LimitPrice = Math.Round(askPrice * (isBuy ? 1.1m : 0.9m))
+                }));
+                return true;
+            }, secondsTimeout);
+        }
+
         [TestCase(OrderDirection.Buy)]
         [TestCase(OrderDirection.Sell)]
         public void StopLimitOrderTriggersAtStopPriceAndFillsWithinLimitPrice(OrderDirection direction)
