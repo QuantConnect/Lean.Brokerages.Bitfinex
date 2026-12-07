@@ -26,6 +26,7 @@ using QuantConnect.Brokerages.Bitfinex;
 using QuantConnect.Data;
 using QuantConnect.Interfaces;
 using QuantConnect.Orders;
+using QuantConnect.Securities;
 using RestSharp;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
@@ -36,6 +37,7 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         private BitfinexBrokerage _brokerage;
         private readonly Mock<IWebSocket> _webSocket = new Mock<IWebSocket>();
         private readonly Mock<IRestClient> _restClient = new Mock<IRestClient>();
+        private Mock<IOrderProcessor> _orderProcessor;
         private readonly IAlgorithm _algorithm = new QCAlgorithm();
         private static readonly Symbol BtcUsd = Symbol.Create("BTCUSD", SecurityType.Crypto, Market.Bitfinex);
 
@@ -43,6 +45,8 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         public void Setup()
         {
             var aggregator = new Mock<IDataAggregator>();
+            _orderProcessor = new Mock<IOrderProcessor>();
+            _algorithm.Transactions.SetOrderProcessor(_orderProcessor.Object);
 
             _brokerage = new BitfinexBrokerage(
                 _webSocket.Object,
@@ -178,6 +182,31 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             var parameters = sentMessages.Last()[3];
             Assert.AreEqual("ou", sentMessages.Last()[1].Value<string>());
             Assert.AreEqual("48000", parameters["price"].Value<string>());
+            Assert.IsNull(parameters["price_aux_limit"]);
+        }
+
+        [Test]
+        public void UpdateOrderSendsTriggeredRestoredStopLimitOrderLimitAsPrice()
+        {
+            var sentMessages = CaptureSentMessages();
+            var orderUpdates = new List<OrderUpdateEvent>();
+            _brokerage.OrderUpdated += (_, e) => orderUpdates.Add(e);
+            // an open order restored after a restart, which this brokerage instance never placed
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            order.BrokerId.Add("123");
+            _orderProcessor.Setup(m => m.GetOrdersByBrokerageId("123")).Returns(new List<Order> { order });
+
+            RaiseMessage($@"[0,""ou"",{BitfinexOrder(1, "EXCHANGE LIMIT", @"""EXCHANGE STOP LIMIT""", 48500m)}]");
+
+            Assert.AreEqual(1, orderUpdates.Count);
+            Assert.AreEqual(order.Id, orderUpdates[0].OrderId);
+            Assert.IsTrue(orderUpdates[0].StopTriggered);
+
+            _brokerage.UpdateOrder(order);
+
+            var parameters = sentMessages.Single()[3];
+            Assert.AreEqual("ou", sentMessages.Single()[1].Value<string>());
+            Assert.AreEqual("48500", parameters["price"].Value<string>());
             Assert.IsNull(parameters["price_aux_limit"]);
         }
 

@@ -402,8 +402,16 @@ namespace QuantConnect.Brokerages.Bitfinex
         private void OnStopLimitOrderTriggered(Messages.Order bitfinexOrder)
         {
             // Bitfinex turns a stop limit order into a limit order, with the same id, when its stop triggers
-            var order = CachedOrderIDs.Values.FirstOrDefault(o => o.BrokerId.Contains(bitfinexOrder.Id.ToStringInvariant()));
-            if (order is StopLimitOrder && !bitfinexOrder.Type.Contains("STOP") && _triggeredStopLimitOrders.TryAdd(order.Id, true))
+            if (bitfinexOrder.Type.Contains("STOP"))
+            {
+                return;
+            }
+
+            // orders restored after a restart aren't cached
+            var brokerId = bitfinexOrder.Id.ToStringInvariant();
+            var order = CachedOrderIDs.Values.FirstOrDefault(o => o.BrokerId.Contains(brokerId))
+                ?? _algorithm.Transactions.GetOrdersByBrokerageId(brokerId)?.SingleOrDefault();
+            if (order is StopLimitOrder && _triggeredStopLimitOrders.TryAdd(order.Id, true))
             {
                 OnOrderUpdated(new OrderUpdateEvent { OrderId = order.Id, StopTriggered = true });
             }
