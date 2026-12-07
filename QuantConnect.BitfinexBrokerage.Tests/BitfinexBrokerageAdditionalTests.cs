@@ -210,6 +210,85 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
             Assert.IsNull(parameters["price_aux_limit"]);
         }
 
+        [Test]
+        public void UpdateOrderSendsStopLimitOrderTriggeredInOpenOrdersSnapshotLimitAsPrice()
+        {
+            var sentMessages = CaptureSentMessages();
+            var orderUpdates = new List<OrderUpdateEvent>();
+            _brokerage.OrderUpdated += (_, e) => orderUpdates.Add(e);
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            order.BrokerId.Add("123");
+            _orderProcessor.Setup(m => m.GetOrdersByBrokerageId("123")).Returns(new List<Order> { order });
+
+            // the stop triggered while disconnected: the snapshot on reconnecting holds the order as a limit order
+            RaiseMessage($@"[0,""os"",[{BitfinexOrder(1, "EXCHANGE LIMIT", @"""EXCHANGE STOP LIMIT""", 48500m)}]]");
+
+            Assert.AreEqual(1, orderUpdates.Count);
+            Assert.AreEqual(order.Id, orderUpdates[0].OrderId);
+            Assert.IsTrue(orderUpdates[0].StopTriggered);
+
+            _brokerage.UpdateOrder(order);
+
+            var parameters = sentMessages.Single()[3];
+            Assert.AreEqual("48500", parameters["price"].Value<string>());
+            Assert.IsNull(parameters["price_aux_limit"]);
+        }
+
+        [Test]
+        public void UpdateOrderSendsStopLimitOrderTriggeredBeforeItsRegistrationLimitAsPrice()
+        {
+            var sentMessages = CaptureSentMessages();
+
+            // at startup, the stop triggers after GetOpenOrders read the order and before LEAN registered it
+            RaiseMessage($@"[0,""ou"",{BitfinexOrder(1, "EXCHANGE LIMIT", @"""EXCHANGE STOP LIMIT""", 48500m)}]");
+
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            order.BrokerId.Add("123");
+            _brokerage.UpdateOrder(order);
+
+            var parameters = sentMessages.Single()[3];
+            Assert.AreEqual("48500", parameters["price"].Value<string>());
+            Assert.IsNull(parameters["price_aux_limit"]);
+        }
+
+        [Test]
+        public void ReportsTriggerOfStopLimitOrderWithItsLeanIdAfterGetOpenOrders()
+        {
+            var sentMessages = CaptureSentMessages();
+            var orderUpdates = new List<OrderUpdateEvent>();
+            _brokerage.OrderUpdated += (_, e) => orderUpdates.Add(e);
+            var order = new StopLimitOrder(BtcUsd, -0.01m, 49000m, 48500m, DateTime.UtcNow);
+            typeof(Order).GetProperty(nameof(Order.Id)).SetValue(order, 42);
+            _brokerage.PlaceOrder(order);
+            var clientOrderId = sentMessages.Single()[3]["cid"].Value<long>();
+            RaiseMessage($@"[0,""n"",[1591796461000,""on-req"",null,null,{BitfinexOrder(clientOrderId, "EXCHANGE STOP LIMIT", "null", 49000m)},null,""SUCCESS"",""Submitting""]]");
+            _orderProcessor.Setup(m => m.GetOrdersByBrokerageId("123")).Returns(new List<Order> { order });
+
+            // GetOpenOrders replaces the cached order with the one it read, which has no LEAN id
+            _restClient.Setup(m => m.Execute(It.Is<IRestRequest>(r => r.Resource == "/v2/auth/r/orders")))
+                .Returns(new RestResponse
+                {
+                    Content = $"[{BitfinexOrder(clientOrderId, "STOP LIMIT", "null", 49000m)}]",
+                    StatusCode = HttpStatusCode.OK
+                });
+            _brokerage.GetOpenOrders();
+
+            RaiseMessage($@"[0,""ou"",{BitfinexOrder(clientOrderId, "EXCHANGE LIMIT", @"""EXCHANGE STOP LIMIT""", 48500m)}]");
+
+            Assert.AreEqual(1, orderUpdates.Count);
+            Assert.AreEqual(42, orderUpdates[0].OrderId);
+            Assert.IsTrue(orderUpdates[0].StopTriggered);
+        }
+
+        [Test]
+        public void DataOnlyInstanceIgnoresOrderUpdates()
+        {
+            // Bitfinex as data provider only has no algorithm
+            using var brokerage = new BitfinexBrokerage(_webSocket.Object, _restClient.Object, "apikey", "apisecret", null, new Mock<IDataAggregator>().Object, null);
+
+            Assert.DoesNotThrow(() => RaiseMessage($@"[0,""ou"",{BitfinexOrder(1, "EXCHANGE LIMIT", "null", 48500m)}]"));
+        }
+
         private static string BitfinexOrder(long clientOrderId, string type, string typePrevJson, decimal price)
         {
             return $@"[123,null,{clientOrderId},""tBTCUSD"",1591796461000,1591796461000,-0.01,-0.01,""{type}"",{typePrevJson},null,null,0,""ACTIVE"",null,null,{price.ToStringInvariant()},0,0,48500,null,null,null,0,0,null,null,null,0,0,null,null]";

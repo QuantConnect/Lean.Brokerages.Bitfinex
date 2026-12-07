@@ -122,7 +122,7 @@ namespace QuantConnect.Brokerages.Bitfinex
 
             // a triggered stop limit order is a limit order on Bitfinex, priced at the limit
             var stopLimitOrder = order as StopLimitOrder;
-            var triggered = stopLimitOrder != null && _triggeredStopLimitOrders.ContainsKey(order.Id);
+            var triggered = stopLimitOrder != null && _triggeredStopLimitOrders.ContainsKey(order.BrokerId.First());
             var parameters = new JsonObject
             {
                 { "id", Parse.Long(order.BrokerId.First()) },

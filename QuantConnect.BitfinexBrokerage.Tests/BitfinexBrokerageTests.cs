@@ -17,6 +17,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
@@ -287,6 +288,66 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
                 Brokerage.OrderUpdated -= onOrderUpdated;
                 Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
             }
+        }
+
+        [Test]
+        public void UpdateSentAsUntriggeredAfterTheTriggerDoesNotMoveTheLimitToTheStop()
+        {
+            // a buy stop below the market triggers, and a limit far below the market keeps the order open after that
+            var askPrice = GetAskPrice(Symbol);
+            var limitPrice = Math.Round(askPrice * 0.5m);
+            var order = new StopLimitOrder(Symbol, GetDefaultQuantity(), Math.Round(askPrice * 0.9m), limitPrice, DateTime.UtcNow);
+
+            using var stopTriggeredEvent = new ManualResetEvent(false);
+            using var updateAnsweredEvent = new ManualResetEvent(false);
+            EventHandler<OrderUpdateEvent> onOrderUpdated = (_, e) =>
+            {
+                if (e.OrderId == order.Id && e.StopTriggered)
+                {
+                    stopTriggeredEvent.Set();
+                }
+            };
+            EventHandler<List<OrderEvent>> onOrdersStatusChanged = (_, orderEvents) =>
+            {
+                if (orderEvents.Any(e => e.OrderId == order.Id && e.Status == OrderStatus.UpdateSubmitted))
+                {
+                    updateAnsweredEvent.Set();
+                }
+            };
+            EventHandler<BrokerageMessageEvent> onMessage = (_, e) =>
+            {
+                if (e.Type == BrokerageMessageType.Warning)
+                {
+                    updateAnsweredEvent.Set();
+                }
+            };
+            Brokerage.OrderUpdated += onOrderUpdated;
+            Brokerage.OrdersStatusChanged += onOrdersStatusChanged;
+            Brokerage.Message += onMessage;
+
+            try
+            {
+                PlaceOrderWaitForStatus(order, OrderStatus.Submitted);
+                // Bitfinex triggers stops on the pair's trades, which the test pair has about once a minute
+                Assert.IsTrue(stopTriggeredEvent.WaitOne(TimeSpan.FromSeconds(180)), "The stop wasn't triggered");
+
+                // an update that reaches Bitfinex after the trigger, sent before the brokerage learnt of it: stop as price, limit as price_aux_limit
+                var triggeredStopLimitOrders = (ConcurrentDictionary<string, bool>)typeof(BitfinexBrokerage)
+                    .GetField("_triggeredStopLimitOrders", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(Brokerage);
+                triggeredStopLimitOrders.Clear();
+                Assert.IsTrue(Brokerage.UpdateOrder(order));
+                Assert.IsTrue(updateAnsweredEvent.WaitOne(TimeSpan.FromSeconds(10)), "Bitfinex didn't answer the update");
+            }
+            finally
+            {
+                Brokerage.OrderUpdated -= onOrderUpdated;
+                Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
+                Brokerage.Message -= onMessage;
+            }
+
+            var openOrder = (LimitOrder)Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+            Assert.AreEqual(limitPrice, openOrder.LimitPrice, "Bitfinex moved the triggered order's limit to its stop");
         }
 
         [Test]
