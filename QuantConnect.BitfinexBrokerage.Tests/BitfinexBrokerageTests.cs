@@ -14,6 +14,7 @@
 */
 
 using System;
+using System.Linq;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
 using NUnit.Framework;
@@ -24,6 +25,7 @@ using QuantConnect.Brokerages;
 using QuantConnect.Tests.Common.Securities;
 using QuantConnect.Lean.Engine.DataFeeds;
 using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 
 namespace QuantConnect.Tests.Brokerages.Bitfinex
 {
@@ -164,6 +166,35 @@ namespace QuantConnect.Tests.Brokerages.Bitfinex
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [Test]
+        public void GetOpenOrdersWhenLimitOrderIsDay()
+        {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+            {
+                Assert.Ignore("Too close to midnight UTC: the day order would expire during the test");
+            }
+
+            var parameters = new LimitOrderTestParameters(StaticSymbol, 1000m, 100m, new OrderProperties { TimeInForce = TimeInForce.Day });
+            var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()), OrderStatus.Submitted);
+
+            var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(endOfDay, timeInForce.Expiry);
+        }
+
+        [Test]
+        public void PlaceOrderWhenMarketOrderIsDay()
+        {
+            var parameters = new MarketOrderTestParameters(StaticSymbol, new OrderProperties { TimeInForce = TimeInForce.Day });
+
+            PlaceOrderWaitForStatus(parameters.CreateLongOrder(GetDefaultQuantity()));
+            PlaceOrderWaitForStatus(parameters.CreateShortOrder(GetDefaultQuantity()));
         }
 
         [Test]

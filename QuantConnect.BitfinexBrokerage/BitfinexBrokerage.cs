@@ -21,6 +21,7 @@ using QuantConnect.Data.Market;
 using QuantConnect.Interfaces;
 using QuantConnect.Logging;
 using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 using QuantConnect.Packets;
 using QuantConnect.Securities;
 using QuantConnect.Util;
@@ -76,6 +77,11 @@ namespace QuantConnect.Brokerages.Bitfinex
             if (order is StopLimitOrder stopLimitOrder)
             {
                 parameters.Add("price_aux_limit", stopLimitOrder.StopPrice.ToStringInvariant());
+            }
+
+            if (order.TimeInForce is DayTimeInForce)
+            {
+                parameters.Add("tif", GetDayOrderExpireTime());
             }
 
             var orderProperties = order.Properties as BitfinexOrderProperties;
@@ -207,21 +213,31 @@ namespace QuantConnect.Brokerages.Bitfinex
                 var time = Time.UnixMillisecondTimeStampToDateTime(item.MtsCreate);
                 var orderTypeStr = item.Type.Replace("EXCHANGE", "").Trim();
 
+                var properties = new BitfinexOrderProperties
+                {
+                    Hidden = (item.Flags & OrderFlags.Hidden) != 0,
+                    PostOnly = (item.Flags & OrderFlags.PostOnly) != 0
+                };
+                if (item.MtsTif > 0)
+                {
+                    properties.TimeInForce = TimeInForce.GoodTilDate(Time.UnixMillisecondTimeStampToDateTime(item.MtsTif));
+                }
+
                 if (orderTypeStr == "MARKET")
                 {
-                    order = new MarketOrder(symbol, quantity, time, price);
+                    order = new MarketOrder(symbol, quantity, time, price, properties: properties);
                 }
                 else if (orderTypeStr == "LIMIT")
                 {
-                    order = new LimitOrder(symbol, quantity, price, time);
+                    order = new LimitOrder(symbol, quantity, price, time, properties: properties);
                 }
                 else if (orderTypeStr == "STOP")
                 {
-                    order = new StopMarketOrder(symbol, quantity, price, time);
+                    order = new StopMarketOrder(symbol, quantity, price, time, properties: properties);
                 }
                 else if (orderTypeStr == "STOP LIMIT")
                 {
-                    order = new StopLimitOrder(symbol, quantity, price, item.PriceAuxLimit, time);
+                    order = new StopLimitOrder(symbol, quantity, price, item.PriceAuxLimit, time, properties: properties);
                 }
                 else
                 {

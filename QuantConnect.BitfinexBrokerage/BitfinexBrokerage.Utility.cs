@@ -225,6 +225,19 @@ namespace QuantConnect.Brokerages.Bitfinex
             throw new NotSupportedException($"BitfinexBrokerage.ConvertOrderType: Unsupported order type: {order.Type}");
         }
 
+        /// <summary>
+        /// Gets the Bitfinex expire time of a day order: the end of the UTC day, or 10 seconds from now when less than that is left.
+        /// Bitfinex rejects a time in the past.
+        /// </summary>
+        /// <returns>The value of the 'tif' parameter</returns>
+        private static string GetDayOrderExpireTime()
+        {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            var expireTime = endOfDay - utcNow < TimeSpan.FromSeconds(10) ? utcNow.AddSeconds(10) : endOfDay;
+            return expireTime.ToStringInvariant(DateFormat.UI);
+        }
+
         private Holding ConvertHolding(Position position)
         {
             var holding = new Holding
